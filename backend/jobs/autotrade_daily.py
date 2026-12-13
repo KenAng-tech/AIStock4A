@@ -41,8 +41,25 @@ def main() -> dict:
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--buy-only", action="store_true")
     ap.add_argument("--sell-only", action="store_true")
+    ap.add_argument("--owner", default="default",
+                    help="以哪个用户的身份执行（db 档决定读哪份配置/持仓；默认 default=admin）")
     args = ap.parse_args()
 
+    # 后台任务没有 HTTP 请求上下文：显式把 owner 注入 contextvar，
+    # 后续 autotrade_config / autotrade / store / pnl 的读写都落到这个 owner。
+    if args.owner and args.owner != "default":
+        import auth
+        _tok = auth.current_owner.set(args.owner)
+    else:
+        _tok = None
+    try:
+        return _run(args)
+    finally:
+        if _tok is not None:
+            auth.current_owner.reset(_tok)
+
+
+def _run(args) -> dict:
     cfg = autotrade_config.load()
     out = {"date": args.date or autotrade.market_date(),
            "enabled": bool(cfg.get("enabled")), "dry_run": args.dry_run}

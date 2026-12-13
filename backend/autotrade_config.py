@@ -88,21 +88,23 @@ def _atomic_json(obj: dict) -> None:
     os.replace(tmp, PATH)
 
 
+NS = "autotrade_config"
+
+
 def load() -> dict:
-    """读入配置并补齐默认值；文件缺失时返回默认（不落盘，避免读操作产生副作用）。"""
+    """读入配置并补齐默认值；无记录时返回默认（不落盘，避免读操作产生副作用）。
+
+    DB 档走 owner_kv，owner 由请求级注入提供，各用户配置互相隔离；
+    files 档仍读原 autotrade.json，影子期行为不变。
+    """
+    import owner_kv
     with _lock:
         out = dict(DEFAULTS)
-        if not os.path.exists(PATH):
-            return out
-        try:
-            with open(PATH, encoding="utf-8") as f:
-                d = json.load(f)
-            if isinstance(d, dict):
-                for k in FIELDS:
-                    if k in d:
-                        out[k] = d[k]
-        except Exception:
-            pass
+        d = owner_kv.kv_get(NS, {})
+        if isinstance(d, dict):
+            for k in FIELDS:
+                if k in d:
+                    out[k] = d[k]
         return out
 
 
@@ -133,7 +135,8 @@ def save(patch: dict) -> dict:
             cur[k] = int(x) if k in ("max_positions", "cooldown_days",
                                      "time_stop_days", "swap_max_per_day") else x
     with _lock:
-        _atomic_json(cur)
+        import owner_kv
+        owner_kv.kv_set(NS, cur)
     return cur
 
 

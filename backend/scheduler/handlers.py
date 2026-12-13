@@ -328,24 +328,52 @@ def h_rumor_digest(params: dict, ctx: dict) -> dict:
 
 
 def h_autotrade(params: dict, ctx: dict) -> dict:
-    """自动交易（模拟记账）：A 档买点建仓 + 全部持仓止损。
+    """自动交易（模拟记账）：A 档买点建仓 + 全部持仓止损，按 owner 逐个执行。
 
-    受 autotrade.json 的 enabled 开关控制，job 内部会再读一次；关着时秒退。
+    每个用户的配置/持仓/峰值互相隔离，所以必须以其 owner 身份各跑一个子进程。
+    未启用认证（或 db 未切）时沿用单用户语义：只跑 default。
     """
     g = _guard(ctx, "jobs.autotrade_daily")
     if g:
         return g
-    args = []
+    base = []
     if params.get("date"):
-        args += ["--date", str(params["date"])]
+        base += ["--date", str(params["date"])]
     if params.get("dry_run"):
-        args.append("--dry-run")
+        base.append("--dry-run")
     if params.get("buy_only"):
-        args.append("--buy-only")
+        base.append("--buy-only")
     if params.get("sell_only"):
-        args.append("--sell-only")
-    return _subprocess("jobs.autotrade_daily", args,
-                       {**ctx, "timeout": int(params.get("timeout") or 180)})
+        base.append("--sell-only")
+
+    owners = [str(x).strip() for x in (params.get("owners") or []) if str(x).strip()]
+    if not owners:
+        owners = _autotrade_owners(ctx)
+    results = {}
+    for owner in owners:
+        args = base + ["--owner", owner]
+        r = _subprocess("jobs.autotrade_daily", args,
+                        {**ctx, "timeout": int(params.get("timeout") or 180)})
+        results[owner] = r
+    ok = all(r.get("returncode") == 0 and not r.get("error")
+             for r in results.values())
+    return {"ok": ok, "owners": owners, "results": results}
+
+
+def _autotrade_owners(ctx: dict) -> list[str]:
+    """枚举有资格跑自动交易的用户 owner；失败时回落 default，绝不空跑。"""
+    try:
+        import auth
+        from auth import UserStore
+        from db.repository import get_repository
+        import os
+        if (os.environ.get("STORAGE_READ") or "files").strip().lower() != "db":
+            return ["default"]                     # 文件档没有多用户，保持原语义
+        store = UserStore(get_repository().connection)
+        owners = store.list_active_owners()
+        return owners or ["default"]
+    except Exception:                              # noqa: BLE001  降级单用户，绝不让 EOD 断掉
+        return ["default"]
 
 
 def h_dragon(params: dict, ctx: dict) -> dict:
@@ -413,26 +441,35 @@ def h_tracking_review(params: dict, ctx: dict) -> dict:
     """
     cad = params.get("cad") or "daily"
     only = str(params.get("code") or "").strip().lower()
-    # 按方案频率建出来的专属 job 会带 code，只跑这一只；
-    # 分桶 job 没有 code，仍按 cad 扫工作集。
-    items = work_items(None if only else cad, repo=ctx.get("repo"))
-    if only:
-        items = [i for i in items if i["code"] == only]
-    g = _guard(ctx, "tracking_review", {"cad": cad, "code": only or None,
-                                        "items": len(items),
-                                        "codes": [i["code"] for i in items][:20]})
-    if g:
-        return g
-    if not items:
-        return {"ok": True, "cad": cad, "items": 0,
-                "note": f"cad={cad} 下没有启用的跟踪方案"}
-    args = ["--code", only] if only else ["--cad", cad]
-    if params.get("limit"):
-        args += ["--limit", str(int(params["limit"]))]
-    if params.get("force"):
-        args.append("--force")
-    r = _subprocess("jobs.tracking_review", args, ctx)
-    r.update({"cad": cad, "items": len(items),
+    owner = str(params.get("owner") or "default").strip() or "default"
+    # 后台 job 无 HTTP 上下文：先注入 owner，让 work_items 按该用户读方案。
+    import auth
+    tok = auth.current_owner.set(owner)
+    try:
+        # 按方案频率建出来的专属 job 会带 code，只跑这一只；
+        # 分桶 job 没有 code，仍按 cad 扫工作集。
+        items = work_items(None if only else cad, repo=ctx.get("repo"))
+        if only:
+            items = [i for i in items if i["code"] == only]
+        g = _guard(ctx, "tracking_review", {"cad": cad, "code": only or None,
+                                            "owner": owner, "items": len(items),
+                                            "codes": [i["code"] for i in items][:20]})
+        if g:
+            return g
+        if not items:
+            return {"ok": True, "cad": cad, "items": 0, "owner": owner,
+                    "note": f"cad={cad} 下没有启用的跟踪方案"}
+        args = ["--code", only] if only else ["--cad", cad]
+        if params.get("limit"):
+            args += ["--limit", str(int(params["limit"]))]
+        if params.get("force"):
+            args.append("--force")
+        if owner != "default":
+            args += ["--owner", owner]
+        r = _subprocess("jobs.tracking_review", args, ctx)
+    finally:
+        auth.current_owner.reset(tok)
+    r.update({"cad": cad, "owner": owner, "items": len(items),
               "codes": [i["code"] for i in items][:20]})
     # 子进程 returncode 非 0 但仍有 JSON 汇总时，把汇总摊到 detail 顶层方便排查
     tail = (r.get("stdout_tail") or "").strip().splitlines()

@@ -113,20 +113,19 @@ def snapshot_price_map() -> dict[str, float]:
 
 
 # ---------------------------------------------------------------- 峰值
+NS_PEAKS = "autotrade_peaks"
+
+
 def load_peaks() -> dict[str, float]:
-    if not os.path.exists(PEAKS_PATH):
-        return {}
-    try:
-        with open(PEAKS_PATH, encoding="utf-8") as f:
-            d = json.load(f)
-        return {str(k): float(v) for k, v in d.items() if isinstance(d, dict)
-                and _num(v) is not None}
-    except Exception:
-        return {}
+    import owner_kv
+    d = owner_kv.kv_get(NS_PEAKS, {})
+    return {str(k): float(v) for k, v in d.items() if isinstance(d, dict)
+            and _num(v) is not None}
 
 
 def save_peaks(peaks: dict[str, float]) -> None:
-    _atomic_json(PEAKS_PATH, peaks)
+    import owner_kv
+    owner_kv.kv_set(NS_PEAKS, peaks)
 
 
 # ---------------------------------------------------------------- 公共：持仓估值
@@ -194,24 +193,23 @@ def _cooldown_codes(day: str, days: int) -> set[str]:
 
 
 # ---------------------------------------------------------------- 换仓提案
+NS_SWAP = "autotrade_swap"
+
+
 def load_swap() -> dict:
-    if not os.path.exists(SWAP_PATH):
-        return {}
-    try:
-        with open(SWAP_PATH, encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    import owner_kv
+    d = owner_kv.kv_get(NS_SWAP, {})
+    return d if isinstance(d, dict) else {}
 
 
 def save_swap(obj: dict) -> None:
-    _atomic_json(SWAP_PATH, obj)
+    import owner_kv
+    owner_kv.kv_set(NS_SWAP, obj)
 
 
 def clear_swap() -> None:
-    if os.path.exists(SWAP_PATH):
-        os.remove(SWAP_PATH)
+    import owner_kv
+    owner_kv.kv_delete(NS_SWAP)
 
 
 def _swap_candidate(day: str, picks: list[dict], held_rows: list[dict],

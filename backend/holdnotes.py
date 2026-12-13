@@ -26,22 +26,17 @@ def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
+NS = "holding_notes"
+
+
 def _write(d: dict) -> None:
-    os.makedirs(DIR, exist_ok=True)
-    tmp = PATH + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(d, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, PATH)
+    import owner_kv
+    owner_kv.kv_set(NS, d)
 
 
 def _load() -> dict:
-    if not os.path.exists(PATH):
-        return {}
-    try:
-        with open(PATH, encoding="utf-8") as f:
-            d = json.load(f)
-    except Exception:
-        return {}
+    import owner_kv
+    d = owner_kv.kv_get(NS, {})
     return d if isinstance(d, dict) else {}
 
 

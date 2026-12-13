@@ -174,8 +174,24 @@ def main() -> int:
     ap.add_argument("--layer", default=None, help="只跑某一层，调试用")
     ap.add_argument("--limit", type=int, default=0, help="最多处理几只，0=不限")
     ap.add_argument("--pause", type=float, default=2.0, help="层间/股间停顿秒数")
+    ap.add_argument("--owner", default="default",
+                    help="以哪个用户身份执行（db 档决定读哪份方案/写哪份期次；默认 default）")
     args = ap.parse_args()
 
+    # 后台任务没有 HTTP 上下文：显式注入 owner，后续 tracking.* 的读写落到该用户。
+    if args.owner and args.owner != "default":
+        import auth
+        _tok = auth.current_owner.set(args.owner)
+    else:
+        _tok = None
+    try:
+        return _run(args)
+    finally:
+        if _tok is not None:
+            auth.current_owner.reset(_tok)
+
+
+def _run(args) -> int:
     cfg = ai.config()
     if not cfg and not args.dry:
         print(json.dumps({"ok": False, "reason": "未配置 LLM（.secrets/llm.json 或 LLM_API_KEY）"},

@@ -599,6 +599,20 @@ class TrackingPatch(BaseModel):
     frequency: dict | None = None
 
 
+# 频率白名单：用户只能选预设档，不能塞任意 rrule/cron（否则自定义频率负担失控）。
+# 与 tracking.FREQ_PRESETS 的 kind 对齐；event 由 EOD 巡检兜底，不注册 cron。
+_TRACK_KINDS = {"daily", "weekly", "twice_weekly", "biweekly",
+                "monthly", "yearly", "event"}
+
+
+def _check_frequency(freq: dict | None) -> None:
+    if not freq:
+        return
+    kind = str(freq.get("kind") or "").strip().lower()
+    if kind and kind not in _TRACK_KINDS:
+        raise HTTPException(400, f"跟踪频率只能是 {sorted(_TRACK_KINDS)} 之一")
+
+
 @app.get("/api/tracking")
 def tracking_list():
     """哪些持仓股已启动跟踪（持仓表用）"""
@@ -654,6 +668,14 @@ def tracking_post(code: str, body: TrackingIn):
         plan = tracking.build_plan(code, name, prof)
         return {"code": 0, "data": plan, "meta": _meta()}
 
+    _check_frequency(body.frequency)
+    # 多用户上限：每个用户最多跟踪 5 只（已激活的才算，停用的不占名额）。
+    # 用 tracking.list_all() —— db 档下它按请求 owner 隔离，天然只数当前用户。
+    active_count = sum(1 for row in (tracking.list_all() or {}).values()
+                       if (row.get("status") or "active") == "active"
+                       and row.get("code") != code)
+    if active_count >= 5:
+        raise HTTPException(400, "最多同时跟踪 5 只，请先停止其它跟踪再启动")
     plan = body.plan or tracking.build_plan(code, name, prof)
     plan.update(code=code, name=plan.get("name") or name, status="active")
     if body.frequency:
@@ -679,6 +701,7 @@ def tracking_patch(code: str, body: TrackingPatch):
         raise HTTPException(404, f"{code} 尚未启动跟踪")
     if body.status:
         meta["status"] = body.status
+    _check_frequency(body.frequency)
     if body.frequency:
         meta["frequency"] = body.frequency
     saved = tracking.save(meta)
@@ -2112,6 +2135,17 @@ if (os.getenv("CONFIG_API_ENABLED") or "1").strip().lower() not in ("0", "false"
         config_api.mount(app)
     except Exception as _ce:                     # noqa: BLE001
         print(f"[config] 挂载失败，服务照常运行：{type(_ce).__name__}: {_ce}")
+
+
+# ---------------------------------------------------------------- 阶段1：认证与多用户底座
+# 默认宽松（AUTH_REQUIRED=0）：无 token 落 owner=default，现有前端零改动照常用。
+# 挂载失败只降级认证，不影响 Web 服务；AUTH_ENABLED=0 可完全关闭（影子差分用）。
+if (os.getenv("AUTH_ENABLED") or "1").strip().lower() not in ("0", "false", "no", "off"):
+    try:
+        import auth_api
+        auth_api.mount(app)
+    except Exception as _ae:                       # noqa: BLE001
+        print(f"[auth] 挂载失败，服务照常运行：{type(_ae).__name__}: {_ae}")
 
 
 # ---------------------------------------------------------------- 可选调度层

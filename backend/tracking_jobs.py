@@ -24,8 +24,15 @@ DAY_MAP = {"MO": "1", "TU": "2", "WE": "3", "TH": "4",
 RRULE_PART = re.compile(r"([A-Z]+)=([^;]+)")
 
 
-def job_id(code: str) -> str:
-    return PREFIX + str(code).strip().lower()
+def job_id(code: str, owner: str | None = None) -> str:
+    """多用户下 job id 必须带 owner，否则两人跟踪同一只股票会互相覆盖。
+
+    owner 缺省（文件档 / 未启用认证）时保持旧格式 track-<code>，兼容影子期。
+    """
+    code = str(code).strip().lower()
+    if owner and owner != "default":
+        return f"{PREFIX}{str(owner).strip().lower()}-{code}"
+    return PREFIX + code
 
 
 def cron_of(freq: dict | None) -> str:
@@ -68,13 +75,23 @@ def _sched():
     return get_scheduler()
 
 
-def upsert(code: str, sched=None) -> dict | None:
-    """方案激活或改频率后调用。没有方案/已停用的，顺手把 job 撤掉。"""
+def upsert(code: str, sched=None, owner: str | None = None) -> dict | None:
+    """方案激活或改频率后调用。没有方案/已停用的，顺手把 job 撤掉。
+
+    owner 非空时以该身份读方案（db 档按 contextvar 隔离），job id 也带 owner。
+    """
     if not enabled() and sched is None:
         return None
-    m = tracking.load(code)
+    import auth
+    # HTTP 请求里从 contextvar 取当前用户；后台 sync_all 会显式传 owner。
+    owner = owner or auth.current_owner.get() or "default"
+    tok = auth.current_owner.set(owner)
+    try:
+        m = tracking.load(code)
+    finally:
+        auth.current_owner.reset(tok)
     s = sched or _sched()
-    jid = job_id(code)
+    jid = job_id(code, owner)
     if not m or (m.get("status") or "active") != "active":
         s.delete_custom(jid)
         return None
@@ -83,9 +100,10 @@ def upsert(code: str, sched=None) -> dict | None:
         "id": jid,
         "job_type": "tracking_review",
         "cron": cron_of(freq),
-        "params": {"code": code, "cad": freq.get("kind") or "weekly"},
+        "params": {"code": code, "cad": freq.get("kind") or "weekly",
+                   "owner": owner},
         "enabled": 1,
-        "note": f"{m.get('name') or code} 跟踪（按方案频率 {freq.get('label') or ''}）",
+        "note": f"{m.get('name') or code} 跟踪（按方案频率 {freq.get('label') or ''}，owner={owner}）",
     }
     old = s.state.get_def(jid)
     if old:
@@ -94,11 +112,14 @@ def upsert(code: str, sched=None) -> dict | None:
     return s.add_custom(payload)
 
 
-def remove(code: str, sched=None) -> bool:
+def remove(code: str, sched=None, owner: str | None = None) -> bool:
     if not enabled() and sched is None:
         return False
+    if owner is None:
+        import auth
+        owner = auth.current_owner.get() or "default"
     s = sched or _sched()
-    return bool(s.delete_custom(job_id(code)))
+    return bool(s.delete_custom(job_id(code, owner)))
 
 
 def sync_all(sched=None) -> dict:
@@ -109,22 +130,53 @@ def sync_all(sched=None) -> dict:
     if not enabled() and sched is None:
         return {"skipped": "scheduler_disabled"}
     s = sched or _sched()
-    active = {c for c, row in (tracking.list_all() or {}).items()
-              if (row.get("status") or "active") == "active"}
+    import os
+    db_mode = (os.environ.get("STORAGE_READ") or "files").strip().lower() == "db"
+    owners = _all_owners() if db_mode else ["default"]
+
+    # 每个 (owner, code) 一个 job；同股多人跟踪各自独立，互不覆盖。
+    active: set[tuple[str, str]] = set()
     made, removed, failed = [], [], []
-    for c in sorted(active):
+    for owner in owners:
+        import auth
+        tok = auth.current_owner.set(owner)
         try:
-            r = upsert(c, s)
-            (made if r else removed).append(c)
+            plans = tracking.list_all() or {}
+        except Exception:
+            plans = {}
+        finally:
+            auth.current_owner.reset(tok)
+        for c, row in plans.items():
+            if (row.get("status") or "active") == "active":
+                active.add((owner, c))
+    for owner, c in sorted(active):
+        try:
+            r = upsert(c, s, owner=owner)
+            (made if r else removed).append(f"{owner}/{c}")
         except Exception as e:                     # 一只坏方案不许拖垮启动
-            failed.append({"code": c, "error": f"{type(e).__name__}: {e}"})
+            failed.append({"owner": owner, "code": c,
+                           "error": f"{type(e).__name__}: {e}"})
+    valid_ids = {job_id(c, o) for o, c in active}
     for d in s.state.list_defs():
         jid = str(d.get("id") or "")
-        if jid.startswith(PREFIX) and jid[len(PREFIX):] not in active:
+        if jid.startswith(PREFIX) and jid not in valid_ids:
             s.delete_custom(jid)
-            removed.append(jid[len(PREFIX):])
-    return {"active": len(active), "created_or_updated": made,
-            "removed": sorted(set(removed)), "failed": failed}
+            removed.append(jid)
+    return {"active": len(active), "owners": owners,
+            "created_or_updated": made, "removed": sorted(set(removed)),
+            "failed": failed}
+
+
+def _all_owners() -> list[str]:
+    """枚举所有用户 owner；失败时回落 default，绝不让启动自愈断掉。"""
+    try:
+        import auth
+        from auth import UserStore
+        from db.repository import get_repository
+        owners = UserStore(get_repository().connection).list_active_owners()
+        return owners or ["default"]
+    except Exception:                              # noqa: BLE001
+        return ["default"]
 
 
 __all__ = ["PREFIX", "job_id", "cron_of", "enabled", "upsert", "remove", "sync_all"]

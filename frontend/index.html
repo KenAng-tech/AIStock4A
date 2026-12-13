@@ -8,6 +8,7 @@
 <!-- 提前发起 ECharts 下载，与 HTML 解析/其余资源并行；同源脚本不加 crossorigin，避免与下方 script 重复请求 -->
 <link rel="preload" href="/static/echarts.min.js" as="script" />
 <script src="/static/echarts.min.js"></script>
+<script src="/static/auth.js"></script>
 <script>
   // 首屏先用本地缓存上色，避免刷新时闪一下错主题；随后由主脚本用服务端配置校准。
   try {
@@ -2820,10 +2821,14 @@
     for (const base of API_CANDIDATES) {
       let r;
       try {
+        // 多用户：带上登录 token（未登录则不带头，后端落 default，非持仓页照常用）。
+        const headers = {};
+        if (body) headers['Content-Type'] = 'application/json';
+        if (window.AStockAuth) Object.assign(headers, AStockAuth.authHeaders());
         r = await fetch(base + path, {
           method,
           cache: 'no-store',
-          headers: body ? { 'Content-Type': 'application/json' } : undefined,
+          headers: Object.keys(headers).length ? headers : undefined,
           body: body ? JSON.stringify(body) : undefined,
         });
       } catch (e) {
@@ -2832,6 +2837,10 @@
       }
       let payload = null;
       try { payload = await r.json(); } catch (_) { /* 空响应 */ }
+      if (r.status === 401 && window.AStockAuth && AStockAuth.isLogin()) {
+        // token 过期：清掉登录态，持仓类请求会由 requireLogin 重新弹窗。
+        AStockAuth.clear();
+      }
       if (!r.ok) {
         const msg = (payload && (payload.detail || payload.message)) || (path + ' → HTTP ' + r.status);
         const e = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
@@ -5737,6 +5746,11 @@
   }
 
   async function addHolding(code, name, priceHint) {
+    // 按需登录：加入持仓属于个人数据操作，未登录先弹登录框，成功后自动续做。
+    if (window.AStockAuth && !AStockAuth.isLogin()) {
+      AStockAuth.requireLogin(() => addHolding(code, name, priceHint));
+      return;
+    }
     // 成本价默认预填现价：优选用调用方给的，其次查缓存，实在没有就现场取一次
     let price = priceHint;
     if (price === null || price === undefined) {
@@ -9146,7 +9160,11 @@
     gsClose(); GS.seq++;
     if (it.kind === 'sector') { gotoFlowSector(it.code, it.name); return; }
     const tags = it.tags || [];
-    if (tags.includes('持仓')) { switchTab('holdings'); gsLocate('#holdingTable', it.code); return; }
+    if (tags.includes('持仓')) {
+      const go = () => { switchTab('holdings'); gsLocate('#holdingTable', it.code); };
+      if (window.AStockAuth) AStockAuth.requireLogin(go); else go();
+      return;
+    }
     if (tags.includes('自选')) { switchTab('market'); gsLocate('#watchTable', it.code); return; }
     if (tags.includes('异动')) {
       MVS.view = 'stock'; MVS.ind = null; MVS.tag = '全部'; MVS.stage = 'all'; MVS.code = it.code;
@@ -11659,7 +11677,15 @@
       fitListHeights();
     }, 30);
   }
-  $$('#tabs button').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+  $$('#tabs button').forEach(b => b.addEventListener('click', () => {
+    const tab = b.dataset.tab;
+    // 按需登录：只有点「持仓」菜单才要求登录；其它页签照常浏览，不弹窗。
+    if (tab === 'holdings' && window.AStockAuth) {
+      AStockAuth.requireLogin(() => switchTab('holdings'));
+      return;
+    }
+    switchTab(tab);
+  }));
   // 支持 #tab 直达（如 #rumors），方便把某个页签链接直接发给别人
   (() => {
     const t = (location.hash || '').replace('#', '');

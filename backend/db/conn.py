@@ -25,7 +25,7 @@ from data_paths import DATA_DIR
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DB_PATH = os.path.abspath(os.path.join(DATA_DIR, "astock.db"))
 SCHEMA_PATH = os.path.join(HERE, "schema.sql")
-SCHEMA_VERSION = "1.1"   # 1.1: 阶段 4 加入 job_defs（CREATE TABLE IF NOT EXISTS，老库自动升级）
+SCHEMA_VERSION = "1.2"   # 1.2: 阶段 1 加入 users（1.1=job_defs；全部 CREATE TABLE IF NOT EXISTS，老库自动升级）
 
 _VALID_BACKENDS = {"sqlite", "mysql", "postgres"}
 

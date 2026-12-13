@@ -22,6 +22,15 @@ from typing import Any, Iterable, Iterator
 from db import conn as conn_mod
 from db.tables import ASSET_TABLES, TABLES, TableSpec
 
+# 请求级 owner 注入：Web 请求的中间件会把登录用户的 owner 写进这个 contextvar；
+# 后台任务 / CLI / 未登录请求没有上下文，取到 default，行为与改动前完全一致。
+# 这里只依赖 auth 的 contextvar 定义（auth 不反向 import repository，无循环依赖）。
+try:
+    from auth import current_owner as _request_owner
+except Exception:                                   # noqa: BLE001  认证模块未就绪时降级
+    from contextvars import ContextVar
+    _request_owner = ContextVar("astock_owner", default="default")
+
 
 def dumps(payload: Any) -> str:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
@@ -83,6 +92,15 @@ class SqliteRepository(Repository):
         self.init_schema()
 
     # ------------------------------------------------------------ 基础
+    def _owner(self) -> str:
+        """当前请求的 owner。请求上下文优先，否则回落启动时配置的 owner。
+
+        `default` 是无上下文的哨兵值：既不改后台任务行为，也不把「没登录」误判成
+        某个具体用户。要隔离的用户由认证中间件注入非 default 值。
+        """
+        owner = _request_owner.get()
+        return owner if owner and owner != "default" else self.cfg.owner
+
     def init_schema(self) -> str:
         with self._lock:
             return conn_mod.init_schema(self.connection)
@@ -114,7 +132,7 @@ class SqliteRepository(Repository):
         if not isinstance(payload, dict):
             raise TypeError(f"表 {table} 的 payload 必须是 dict，收到 {type(payload).__name__}")
         projected = spec.project(payload, key) or {}
-        values = [self.cfg.owner]
+        values = [self._owner()]
         values += [key[k] for k in spec.pk]
         values += [projected.get(c) for c in spec.columns]
         values += [dumps(payload), ts or _now()]
@@ -139,7 +157,7 @@ class SqliteRepository(Repository):
     def get_row(self, table: str, key: dict) -> dict | None:
         spec = self._spec(table)
         with self._lock:
-            where, values = self._where(spec, {"owner": self.cfg.owner, **key})
+            where, values = self._where(spec, {"owner": self._owner(), **key})
             row = self.connection.execute(
                 f"SELECT payload FROM {spec.name} WHERE {where} LIMIT 1", values).fetchone()
         return json.loads(row[0]) if row else None
@@ -147,7 +165,7 @@ class SqliteRepository(Repository):
     def list_rows(self, table: str, **filters) -> list[dict]:
         spec = self._spec(table)
         with self._lock:
-            where, values = self._where(spec, {"owner": self.cfg.owner, **filters})
+            where, values = self._where(spec, {"owner": self._owner(), **filters})
             order = ",".join(spec.pk)
             rows = self.connection.execute(
                 f"SELECT payload FROM {spec.name} WHERE {where} ORDER BY {order}",
@@ -165,7 +183,7 @@ class SqliteRepository(Repository):
         """
         spec = self._spec(table)
         with self._lock:
-            where, values = self._where(spec, {"owner": self.cfg.owner, **filters})
+            where, values = self._where(spec, {"owner": self._owner(), **filters})
             rows = self.connection.execute(
                 f"SELECT payload FROM {spec.name} WHERE {where} ORDER BY rowid",
                 values).fetchall()
@@ -179,7 +197,7 @@ class SqliteRepository(Repository):
         """
         spec = self._spec(table)
         with self._lock:
-            where, values = self._where(spec, {"owner": self.cfg.owner, **filters})
+            where, values = self._where(spec, {"owner": self._owner(), **filters})
             cols = ",".join(spec.pk)
             rows = self.connection.execute(
                 f"SELECT {cols}, payload FROM {spec.name} WHERE {where} ORDER BY {cols}",
@@ -191,13 +209,13 @@ class SqliteRepository(Repository):
         with self._lock:
             return int(self.connection.execute(
                 f"SELECT COUNT(*) FROM {spec.name} WHERE owner=?",
-                (self.cfg.owner,)).fetchone()[0])
+                (self._owner(),)).fetchone()[0])
 
     def delete_row(self, table: str, key: dict) -> bool:
         spec = self._spec(table)
         self._check_key(spec, key)
         with self._lock:
-            where, values = self._where(spec, {"owner": self.cfg.owner, **key})
+            where, values = self._where(spec, {"owner": self._owner(), **key})
             cur = self.connection.execute(f"DELETE FROM {spec.name} WHERE {where}", values)
             return cur.rowcount > 0
 
@@ -229,7 +247,7 @@ class SqliteRepository(Repository):
         rows = list(items)
         with self.tx():
             self.connection.execute(f"DELETE FROM {spec.name} WHERE owner=?",
-                                    (self.cfg.owner,))
+                                    (self._owner(),))
             for key, payload, ts in rows:
                 self._put_unlocked(table, key, payload, ts)
         return len(rows)

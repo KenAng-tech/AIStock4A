@@ -135,3 +135,33 @@ CREATE TABLE IF NOT EXISTS job_defs (
   updated_at  TEXT NOT NULL,
   PRIMARY KEY (owner, id)
 );
+
+-- 阶段2：用户私有小台账（自动交易配置 / 峰值 / 换仓提案 / 持仓备注）。
+-- 这些原本是 portfolio/ 下的独立 JSON，多用户会互相覆盖；统一进这张 KV 表，
+-- 由 repository 的请求级 owner 注入天然隔离。namespace 区分台账，payload 存整份对象。
+CREATE TABLE IF NOT EXISTS owner_kv (
+  owner       TEXT NOT NULL DEFAULT 'default',
+  namespace   TEXT NOT NULL,
+  payload     TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  PRIMARY KEY (owner, namespace)
+);
+
+-- 阶段 1：用户与认证。users 是**系统表**，全局唯一，不带 owner 列 —— 它本身就是
+-- 判定「你是谁、你能看哪个 owner 的数据」的凭据来源，不能被数据 owner 隔离。
+-- 每个用户通过 owner 列绑定到数据 owner：超管 admin 的 owner='default'（继承历史数据），
+-- 普通用户默认 owner=username。token_ver 是吊销开关：改密/禁用/改角色时 +1，
+-- 所有已签发的 token 因 ver 不匹配立即失效，无需维护 token 黑名单。
+CREATE TABLE IF NOT EXISTS users (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  username        TEXT NOT NULL UNIQUE,
+  display_name    TEXT,
+  password_hash   TEXT NOT NULL,
+  role            TEXT NOT NULL DEFAULT 'user',   -- admin | user
+  owner           TEXT NOT NULL DEFAULT 'default', -- 该用户的数据归属
+  token_ver       INTEGER NOT NULL DEFAULT 0,      -- 吊销版本号
+  disabled        INTEGER NOT NULL DEFAULT 0,
+  must_change_pw  INTEGER NOT NULL DEFAULT 0,      -- 首登强制改密
+  created_at      TEXT NOT NULL,
+  last_login_at   TEXT
+);

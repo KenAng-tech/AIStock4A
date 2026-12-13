@@ -48,6 +48,10 @@ def _news(row: dict, key: dict) -> dict:
     return {"item_count": len(items) if isinstance(items, list) else None}
 
 
+def _owner_kv(row: dict, key: dict) -> dict:
+    return {}
+
+
 @dataclass(frozen=True)
 class TableSpec:
     name: str
@@ -74,6 +78,10 @@ TABLES: dict[str, TableSpec] = {
                   "tracking/*/periods/*.json", _periods),
         TableSpec("news_daily", "core", ("date",), ("item_count",),
                   "news/*.json", _news),
+        # 用户私有小台账：namespace 是主键，payload 存整份对象。放 system 组：
+        # repository 白名单认得它（可读写），但不进 ASSET_TABLES 资产对账（无源文件）。
+        TableSpec("owner_kv", "system", ("namespace",), (),
+                  "", _owner_kv),
         # 实测补充：portfolio/pnl_daily.json 依赖当日快照，事后不可重建
         TableSpec("pnl_daily", "extra", ("date",), (),
                   "portfolio/pnl_daily.json", _pnl_daily),
@@ -84,7 +92,7 @@ CORE_TABLES: tuple[str, ...] = tuple(n for n, s in TABLES.items() if s.group == 
 EXTRA_TABLES: tuple[str, ...] = tuple(n for n, s in TABLES.items() if s.group == "extra")
 ASSET_TABLES: tuple[str, ...] = CORE_TABLES + EXTRA_TABLES
 # 系统表不进 importer 的资产对账：它们由运行时写入，没有对应的 data/ 源文件。
-SYSTEM_TABLES: tuple[str, ...] = ("job_runs", "job_defs", "schema_meta")
+SYSTEM_TABLES: tuple[str, ...] = ("job_runs", "job_defs", "schema_meta", "users", "owner_kv")
 
 __all__ = ["TableSpec", "TABLES", "CORE_TABLES", "EXTRA_TABLES",
            "ASSET_TABLES", "SYSTEM_TABLES"]

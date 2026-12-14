@@ -1469,6 +1469,20 @@
   .grp-chip:hover{color:var(--text)}
   .grp-chip.active{color:var(--softblue);border-color:rgba(138,182,255,.55);background:rgba(138,182,255,.12)}
   .grp-chip .n{opacity:.6;font-size:10px;margin-left:3px}
+  .grp-manage-btn{border-style:dashed}
+  .grp-manage-btn .gm-n{color:var(--softblue);font-size:10px;margin-left:4px}
+  .grp-manage{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;
+    background:var(--panel2);border:1px solid var(--line);border-radius:9px;
+    padding:9px 11px;margin:0 0 10px}
+  .grp-manage .gm-title{font-size:11px;color:var(--muted);margin-right:2px}
+  .grp-manage label{display:inline-flex;align-items:center;gap:5px;font-size:12px;
+    color:var(--text);cursor:pointer;user-select:none}
+  .grp-manage label.off{color:var(--muted);opacity:.55}
+  .grp-manage label input{accent-color:var(--accent);cursor:pointer;margin:0}
+  .grp-manage label .n{opacity:.6;font-size:10px}
+  .grp-manage .gm-all{background:transparent;border:1px solid var(--line);color:var(--softblue);
+    font:inherit;font-size:11px;padding:2px 9px;border-radius:6px;cursor:pointer;margin-left:auto}
+  .grp-manage .gm-all:hover{border-color:rgba(138,182,255,.6)}
   .grp-tag{display:inline-block;border:1px solid var(--line);border-radius:6px;
     padding:1px 8px;font-size:11px;color:var(--softblue);cursor:pointer;white-space:nowrap;
     background:rgba(138,182,255,.08);transition:.14s;max-width:120px;overflow:hidden;text-overflow:ellipsis}
@@ -2360,6 +2374,7 @@
         <div id="holdCurView">
         <div class="pnl-bar" id="pnlBar"></div>
         <div class="grp-filter" id="grpFilter"></div>
+        <div class="grp-manage" id="grpManage" style="display:none"></div>
         <div class="grp-stats" id="grpStats"></div>
         <div class="grp-history" id="grpHistory" style="display:none">
           <div class="gh-head">
@@ -6718,6 +6733,7 @@
   // 单分组：一只持仓归一组，没填归「未分组」。分组名存后端 holdings.json 的
   // group 字段（db 档走 payload 透传），统计口径与总盈亏一致，见 calcGroupSummary。
   const UNGROUPED = '未分组';
+  const HIDDEN_GROUPS_KEY = 'astock_hidden_groups_v1';  // 隐藏分组是纯前端显示偏好，存本地，不动后端持仓数据
 
   function groupName(h) {
     const g = (h && h.group || '').trim();
@@ -6728,6 +6744,21 @@
     const names = new Set((S.holdings || []).map(groupName));
     (S.groupData && S.groupData.names || []).forEach(n => names.add(n));
     return [...names].sort((a, b) => (a === UNGROUPED ? 1 : b === UNGROUPED ? -1 : a.localeCompare(b, 'zh')));
+  }
+
+  // 隐藏分组：只读本地偏好。隐藏只影响筛选/统计的展示，「全部」视图与持仓数据均不受影响。
+  function hiddenGroups() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(HIDDEN_GROUPS_KEY) || '[]');
+      return new Set(Array.isArray(raw) ? raw : []);
+    } catch (e) { return new Set(); }
+  }
+  function saveHiddenGroups(set) {
+    try { localStorage.setItem(HIDDEN_GROUPS_KEY, JSON.stringify([...set])); } catch (e) {}
+  }
+  function visibleGroupOptions() {
+    const hidden = hiddenGroups();
+    return groupOptions().filter(n => !hidden.has(n));
   }
 
   // 复用 calcPnlSummary 的逐股口径，按 group 聚合；已清仓收益按分组定格值并入。
@@ -6775,17 +6806,23 @@
     }).sort((a, b) => (a.name === UNGROUPED ? 1 : b.name === UNGROUPED ? -1 : b.mv - a.mv));
   }
 
-  // 分组筛选 chips：点组名只看该组；「全部」回到全量。
+  // 分组筛选 chips：点组名只看该组；「全部」回到全量；隐藏的分组不在 chips 里显示。
   function renderGroupFilter() {
     const box = $('#grpFilter');
-    if (!box || !(S.holdings || []).length) { if (box) box.innerHTML = ''; return; }
-    const names = groupOptions();
+    if (!box || !(S.holdings || []).length) {
+      if (box) box.innerHTML = '';
+      const m = $('#grpManage'); if (m) { m.style.display = 'none'; m.innerHTML = ''; }
+      return;
+    }
+    const names = visibleGroupOptions();
+    const hidden = hiddenGroups();
     const counts = {};
     (S.holdings || []).forEach(h => { const g = groupName(h); counts[g] = (counts[g] || 0) + 1; });
     const all = S.holdGroup === 'all';
     box.innerHTML = `<span class="lb">分组筛选</span>`
       + `<button class="grp-chip ${all ? 'active' : ''}" data-grp-filter="all" type="button">全部<span class="n">${S.holdings.length}</span></button>`
-      + names.map(n => `<button class="grp-chip ${S.holdGroup === n ? 'active' : ''}" data-grp-filter="${he(n)}" type="button">${he(n)}<span class="n">${counts[n] || 0}</span></button>`).join('');
+      + names.map(n => `<button class="grp-chip ${S.holdGroup === n ? 'active' : ''}" data-grp-filter="${he(n)}" type="button">${he(n)}<span class="n">${counts[n] || 0}</span></button>`).join('')
+      + `<button class="grp-chip grp-manage-btn" id="grpManageBtn" type="button" title="选择要在筛选与统计中显示的分组">⚙ 分组显示${hidden.size ? `<span class="gm-n">已隐藏 ${hidden.size}</span>` : ''}</button>`;
     $$('#grpFilter [data-grp-filter]').forEach(b => {
       if (b.__bound) return;
       b.__bound = true;
@@ -6795,13 +6832,68 @@
         renderHoldingsTab(true);
       });
     });
+    const mBtn = $('#grpManageBtn');
+    if (mBtn && !mBtn.__bound) {
+      mBtn.__bound = true;
+      mBtn.addEventListener('click', toggleGroupManager);
+    }
+  }
+
+  // 分组显示管理面板：勾选 = 显示，取消 = 隐藏；「全部」视图与持仓数据始终不受影响。
+  function toggleGroupManager() {
+    const panel = $('#grpManage');
+    if (!panel) return;
+    const showing = panel.style.display !== 'none';
+    panel.style.display = showing ? 'none' : '';
+    if (!showing) return;
+    const hidden = hiddenGroups();
+    const counts = {};
+    (S.holdings || []).forEach(h => { const g = groupName(h); counts[g] = (counts[g] || 0) + 1; });
+    panel.innerHTML = `<span class="gm-title">勾选要显示的分组：</span>`
+      + groupOptions().map(n => `<label class="${hidden.has(n) ? 'off' : ''}"><input type="checkbox" data-gm-group="${he(n)}" ${hidden.has(n) ? '' : 'checked'}/>${he(n)}<span class="n">${counts[n] || 0}</span></label>`).join('')
+      + `<button class="gm-all" id="grpManageAll" type="button">全部显示</button>`;
+    $$('#grpManage [data-gm-group]').forEach(cb => {
+      if (cb.__bound) return;
+      cb.__bound = true;
+      cb.addEventListener('change', () => {
+        const set = hiddenGroups();
+        if (cb.checked) set.delete(cb.dataset.gmGroup); else set.add(cb.dataset.gmGroup);
+        saveHiddenGroups(set);
+        applyGroupVisibility();
+      });
+    });
+    const allBtn = $('#grpManageAll');
+    if (allBtn && !allBtn.__bound) {
+      allBtn.__bound = true;
+      allBtn.addEventListener('click', () => {
+        saveHiddenGroups(new Set());
+        applyGroupVisibility();
+      });
+    }
+  }
+
+  // 隐藏状态变化后重绘所有分组相关视图，但保留管理面板的展开状态。
+  function applyGroupVisibility() {
+    // 若当前选中的分组被隐藏，回退到「全部」，避免"选中态却看不到 chip"。
+    // 放在这里而非 renderGroupFilter，避免 renderHoldingsTab → renderGroupFilter 的递归。
+    if (S.holdGroup !== 'all' && hiddenGroups().has(S.holdGroup)) S.holdGroup = 'all';
+    const panel = $('#grpManage');
+    const wasOpen = panel && panel.style.display !== 'none';
+    renderGroupFilter();
+    renderGroupStats();
+    if ($('#grpHistory') && $('#grpHistory').style.display !== 'none') renderGroupHistory();
+    if (wasOpen) {                              // 面板保持展开并刷新勾选态
+      const p = $('#grpManage'); p.style.display = 'none'; toggleGroupManager();
+    }
+    renderHoldingsTab(true);
   }
 
   // 分组收益卡：每组今日盈亏 / 持仓盈亏 / 已清仓 / 累计，点卡片即筛选该组。
   function renderGroupStats() {
     const box = $('#grpStats');
     if (!box) return;
-    const cells = calcGroupSummary();
+    const hidden = hiddenGroups();
+    const cells = calcGroupSummary().filter(c => !hidden.has(c.name));
     if (!cells.length) { box.innerHTML = ''; return; }
     const maxAll = Math.max(1, ...cells.map(c => Math.abs(c.allTotal)));
     box.innerHTML = cells.map(c => {
@@ -6834,7 +6926,7 @@
     const hist = (S.groupData && S.groupData.history) || {};
     const monthly = hist.monthly || {};
     const months = Object.keys(monthly).sort().reverse().slice(0, 12);
-    const names = groupOptions();
+    const names = visibleGroupOptions();
     if (!months.length) {
       body.innerHTML = '<div class="empty">暂无历史分组盈亏 · 每日 EOD 落盘后这里会按月显示各组贡献</div>';
       return;

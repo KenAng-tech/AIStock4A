@@ -13,7 +13,7 @@
  */
 (function () {
   'use strict';
-  var KEY = 'astock_auth_v1';
+  var KEY = 'astock_auth_v2';
   var _data = null;
   try { _data = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { _data = null; }
 

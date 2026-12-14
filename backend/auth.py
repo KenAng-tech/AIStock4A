@@ -11,10 +11,12 @@ PBKDF2 密码哈希 hashlib 原生支持，完全符合 RFC 7519，且省掉一�
      （已 gitignore，chmod 600）并告警，仅用于影子期，生产必须显式设 env；
   4) 密码只存 PBKDF2 摘要，永不落明文、不进日志、不进快照。
 
-两个开关：
-  AUTH_ENABLED  是否挂载认证接口（默认开；影子差分若要比对路由集合可设 0）
-  AUTH_REQUIRED 是否强制鉴权（默认 0=宽松，无 token 落 default，保证现有前端可用；
-                生产确认后设 1，未登录请求一律 401）
+三个开关：
+  AUTH_ENABLED      是否挂载认证接口（默认开；影子差分若要比对路由集合可设 0）
+  AUTH_REQUIRED     是否全站强制鉴权（默认 0=宽松，无 token 落 default，保证现有前端可用；
+                    生产确认后设 1，未登录请求一律 401）
+  AUTH_WRITE_GUARD  精准防护（默认 1）：即使宽松档，改动持仓的写接口也必须登录，
+                    避免「免登录浏览」被利用来删改他人持仓；设 0 关闭。
 """
 from __future__ import annotations
 
@@ -109,6 +111,9 @@ class AuthConfig:
         self.refresh_ttl = _int_env("JWT_REFRESH_TTL", 7 * 24 * 3600)
         self.enabled = _flag("AUTH_ENABLED", True)
         self.required = _flag("AUTH_REQUIRED", False)
+        # 精准防护（默认开）：即使 AUTH_REQUIRED=0，也会改动持仓的写接口仍要求登录。
+        # 行情/关注/擒龙等所有读接口保持匿名可读，保住「按需登录」体验。
+        self.write_guard = _flag("AUTH_WRITE_GUARD", True)
         self.admin_user = (os.environ.get("AUTH_ADMIN_USER") or "admin").strip() or "admin"
         self.admin_password = os.environ.get("AUTH_ADMIN_PASSWORD") or ""
 
@@ -116,6 +121,7 @@ class AuthConfig:
         """只回档位，不回密钥值。"""
         return {
             "enabled": self.enabled, "required": self.required,
+            "write_guard": self.write_guard,
             "access_ttl": self.access_ttl, "refresh_ttl": self.refresh_ttl,
             "admin_user": self.admin_user,
             "secret_source": "env" if (os.environ.get("JWT_SECRET") or "").strip() else "file",

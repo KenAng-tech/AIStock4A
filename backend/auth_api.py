@@ -4,10 +4,13 @@
     import auth_api
     auth_api.mount(app)
 
-宽松/强制两档：
+宽松/强制两档 + 精准防护：
   AUTH_REQUIRED=0（默认）：无 token 落到 owner=default，现有前端与影子差分照常用；
                           带 token 则注入对应 owner。
   AUTH_REQUIRED=1：/api/* 除白名单外一律要求有效 access token，否则 401。
+  AUTH_WRITE_GUARD=1（默认，独立于上面两档）：即使宽松档，所有会改动持仓/盈亏的
+                    写接口（POST/PUT/PATCH/DELETE /api/holdings*）仍必须登录，否则 401；
+                    GET 与所有行情接口不受影响。用 AUTH_WRITE_GUARD=0 可关闭该保护。
 
 owner 只从 token 解析，请求体/查询参数里的 owner 一律忽略 —— 这是隔离的红线。
 """
@@ -58,6 +61,28 @@ def _bearer(request: Request) -> str | None:
     return None
 
 
+def _ver_ok(user: dict, claims: dict) -> bool:
+    """token 版本是否仍有效。注意 ver=0 是合法的初始值，不能用 `or` 兜底。"""
+    try:
+        cur = int(user.get("token_ver") if user.get("token_ver") is not None else 0)
+        seen = int(claims.get("ver") if claims.get("ver") is not None else -1)
+        return cur == seen
+    except (TypeError, ValueError):
+        return False
+
+
+# 写持仓/盈亏数据的接口前缀：这些会真正改动个人资产，宽松档下也要拦。
+# 读接口（GET）与所有行情/关注/擒龙接口不受影响，保持匿名可读。
+_WRITE_GUARD_PREFIX = "/api/holdings"
+_WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def needs_write_auth(method: str, path: str) -> bool:
+    """是否属于「会改动持仓」的写接口（精准防护判定，供中间件与自检复用）。"""
+    return method.upper() in _WRITE_METHODS and (
+        path == _WRITE_GUARD_PREFIX or path.startswith(_WRITE_GUARD_PREFIX + "/"))
+
+
 def _user_from_token(token: str | None, cfg: AuthConfig,
                      store: UserStore) -> dict | None:
     if not token:
@@ -69,7 +94,7 @@ def _user_from_token(token: str | None, cfg: AuthConfig,
     user = store.get(payload.get("sub") or "")
     if not user or user.get("disabled"):
         return None
-    if int(user.get("token_ver") or 0) != int(payload.get("ver") or -1):
+    if not _ver_ok(user, payload):
         return None                       # 已改密/禁用/改角色，旧 token 吊销
     # token 里的 owner 只作参考，真实归属以库里的用户为准，防篡改。
     return user
@@ -147,7 +172,7 @@ def refresh(payload: dict = Body(...), request: Request = None) -> dict:
     user = store.get(claims.get("sub") or "")
     if not user or user.get("disabled"):
         raise HTTPException(status_code=401, detail="用户不可用")
-    if int(user.get("token_ver") or 0) != int(claims.get("ver") or -1):
+    if not _ver_ok(user, claims):
         raise HTTPException(status_code=401, detail="凭据已失效，请重新登录")
     return _issue(user, cfg)
 
@@ -263,8 +288,16 @@ def install(app: FastAPI, cfg: AuthConfig | None = None,
         u_tok = current_user.set(user)
         request.state.user = user
         try:
-            if cfg.required and path_needs_auth(request.url.path) and not user:
-                return JSONResponse({"detail": "未登录或凭据已失效"}, status_code=401)
+            path = request.url.path
+            # 全站强制档：所有 /api/*（白名单外）都要登录
+            must_auth = cfg.required and path_needs_auth(path) and not user
+            # 精准防护（默认开）：宽松档下，改动持仓的写接口仍必须登录。
+            # 这样匿名能看行情和持仓（按需登录体验不变），但删/改/加持仓一律拦下。
+            if not user and cfg.write_guard and needs_write_auth(request.method, path):
+                must_auth = True
+            if must_auth:
+                return JSONResponse({"detail": "未登录或凭据已失效，请先登录"},
+                                    status_code=401)
             return await call_next(request)
         finally:
             current_owner.reset(o_tok)

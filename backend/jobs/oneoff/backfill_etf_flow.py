@@ -11,8 +11,8 @@
 
 用法
     cd backend
-    ..\\.venv\\Scripts\\python.exe -m jobs.backfill_etf_flow              # 默认 120 日
-    ..\\.venv\\Scripts\\python.exe -m jobs.backfill_etf_flow --days 60
+    ..\\.venv\\Scripts\\python.exe -m jobs.oneoff.backfill_etf_flow              # 默认 120 日
+    ..\\.venv\\Scripts\\python.exe -m jobs.oneoff.backfill_etf_flow --days 60
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ import os
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from datasource import etfwatch  # noqa: E402
 from datasource.sectorflow import FFLOW_URL, _get  # noqa: E402

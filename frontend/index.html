@@ -4168,7 +4168,7 @@
     const inst0 = S.chartsInst['etfNatChart'];
     if (!series.length) {
       if (inst0) { try { inst0.dispose(); } catch (e) { /* ignore */ } delete S.chartsInst['etfNatChart']; }
-      el.innerHTML = '<div class="empty" style="padding:26px 0">暂无二级资金流序列（跑一次 jobs.backfill_etf_flow 即可回补 120 日）</div>';
+      el.innerHTML = '<div class="empty" style="padding:26px 0">暂无二级资金流序列（跑一次 jobs.oneoff.backfill_etf_flow 即可回补 120 日）</div>';
       return;
     }
     // 旧后端给的是份额差序列（字段名 net），画出来会是一条零线，比空白更误导

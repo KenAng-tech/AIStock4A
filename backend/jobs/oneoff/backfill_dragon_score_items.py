@@ -10,8 +10,8 @@ score 不一致，说明当时的输入（板块资金排名、龙虎榜、题�
 不写，让前端退回「只显示规则」也不写一份和总分对不上的账。
 
 用法：
-  python -m jobs.backfill_dragon_score_items            # 全部 verdict
-  python -m jobs.backfill_dragon_score_items --dry-run  # 只看匹配率
+  python -m jobs.oneoff.backfill_dragon_score_items            # 全部 verdict
+  python -m jobs.oneoff.backfill_dragon_score_items --dry-run  # 只看匹配率
 """
 from __future__ import annotations
 

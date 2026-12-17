@@ -184,7 +184,8 @@ backend/
 frontend/            index.html 单页 + config/jobs/ops 三个运维页
 tools/               verify.py 安装自检 / importer.py 导入 / verify_storage.py 对账
                      verify_scheduler.py / verify_producers.py / verify_wiring.py 等验收
-docs/                SYSTEM-DESIGN.md 架构与算法详设 / NEWS-PIPELINE.md 资讯链路 / contracts/ JSON Schema
+docs/                SYSTEM-DESIGN.md 架构与算法详设 / contracts/ JSON Schema
+tests/               引擎回归测试（黄金样本+性质断言，零依赖直接跑）
 examples/            持仓/自选/日历脱敏样例
 contrib/private/     私有实现覆盖层（APP_PROFILE=private 时本地加载，不发布）
 ```
@@ -199,7 +200,6 @@ contrib/private/     私有实现覆盖层（APP_PROFILE=private 时本地加载
 | 文档 | 内容 |
 |---|---|
 | `docs/SYSTEM-DESIGN.md` | 架构、算法详设、数据落盘、设计决策 |
-| `docs/NEWS-PIPELINE.md` | 资讯链路逐环节拆解（含排查指南） |
 | `CONTRIBUTING.md` | 参与贡献须知 |
 | `DISCLAIMER.md` / `NOTICE` | 免责声明与许可 |
 

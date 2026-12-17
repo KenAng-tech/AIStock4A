@@ -14,10 +14,10 @@ qfq 是 17.11 → 17.00）。缓存判活只看日期，因此一直没被发现
 
 用法
 ----
-    python -m jobs.rebuild_chart_fq --dry-run
-    python -m jobs.rebuild_chart_fq --only sz300908
-    python -m jobs.rebuild_chart_fq              # 重建全部启发式命中
-    python -m jobs.rebuild_chart_fq --precise    # 精确对比模式
+    python -m jobs.oneoff.rebuild_chart_fq --dry-run
+    python -m jobs.oneoff.rebuild_chart_fq --only sz300908
+    python -m jobs.oneoff.rebuild_chart_fq              # 重建全部启发式命中
+    python -m jobs.oneoff.rebuild_chart_fq --precise    # 精确对比模式
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ import shutil
 import sys
 from datetime import datetime
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 

@@ -2,6 +2,19 @@
 
 记录本项目的重要变更。按日期倒序、按主题分节；每节先说明改动动机与实现原理，再给出落地的关键文件，便于回溯「为什么这么改」而不只是「改了什么」。
 
+## 2026-12-17
+
+### 架构整理：API 分层、一次性脚本归档、引擎回归测试、补架构文档（v0.2.0）
+
+版本号 `0.1.0-M1` → `0.2.0`。动机：架构 review 发现四个结构性问题——`main.py` 单文件承载全部 80 个端点难以协作维护；`jobs/` 里一次性回补脚本与常驻管道混杂；核心算法（温斯坦阶段/利弗莫尔关键点）零测试覆盖；README 引用的架构文档 `docs/SYSTEM-DESIGN.md` 缺失。
+
+落地：
+
+1. **API 分层**：`backend/main.py` 按业务域拆出 `backend/api/` 包（market/holdings/tracking/news/autotrade/dragon/screens + `_common.py`），各域一个 `APIRouter`，与既有 `auth_api`/`config_api`/`scheduler.api` 模式对齐。纯机械搬运，拆分前后用 AST 对拍全部 (method, path) 集合，逐一相等；`main.py` 只保留引导、app 装配与静态挂载。
+2. **一次性脚本归档**：7 个无人引用的回补/修复脚本（backfill_dragon_* / backfill_etf_* / rebuild_chart_fq / rebuild_sector_klines_tushare / slow_backfill_sector_klines）移入 `backend/jobs/oneoff/`，修正各脚本 `sys.path` 深度与文档字符串中的调用方式（`python -m jobs.oneoff.<名>`）；仍被常驻代码引用的 `backfill_turnover`、`backfill_tracking` 保留原位。
+3. **引擎回归测试**：新增 `tests/`（零第三方依赖，`python tests/test_engines_golden.py` 直接跑）。黄金样本由 `tests/make_golden.py` 从当前实现生成冻结（确定性合成行情，无随机数），配 6 项断言：黄金对拍 ×2、趋势方向→阶段大类、计算确定性、切换事件口径、ZigZag 交替与枚举合法性。改引擎导致行为变化时测试先红，diff 黄金文件确认后刷新。
+4. **补架构文档**：新增 `docs/SYSTEM-DESIGN.md`（架构分层、数据流、两套算法口径、存储双路径、AI 防幻觉契约、调度、多用户认证、安全设计、设计决策记录），修复 README 死链。
+
 ## 2026-12-10
 
 ### 修复「立即执行」误报建仓 0 只：run 接口返回结构与预览对齐

@@ -15,9 +15,9 @@
   写盘前用 outlier_indexes 校验无断层；写盘前先备份 klines.json。
 
 用法（backend/ 目录）：
-  python -m jobs.rebuild_sector_klines_tushare --dry-run
-  python -m jobs.rebuild_sector_klines_tushare
-  python -m jobs.rebuild_sector_klines_tushare --only pt01801095,pt01801077
+  python -m jobs.oneoff.rebuild_sector_klines_tushare --dry-run
+  python -m jobs.oneoff.rebuild_sector_klines_tushare
+  python -m jobs.oneoff.rebuild_sector_klines_tushare --only pt01801095,pt01801077
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ import sys
 import time
 from datetime import datetime
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, HERE)
 
 # 必须先 load_env，否则 ASTOCK_DATA_DIR 未注入会读到 backend/data 冻结夹具

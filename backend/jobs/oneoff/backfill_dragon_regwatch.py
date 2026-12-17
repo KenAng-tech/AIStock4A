@@ -9,9 +9,9 @@
   3) 幂等——重跑只是用同样的K线算同样的结果。
 
 用法：
-    python -m jobs.backfill_dragon_regwatch            # 最近 10 个池子日
-    python -m jobs.backfill_dragon_regwatch --days 30
-    python -m jobs.backfill_dragon_regwatch --dry-run  # 只报会改哪些文件
+    python -m jobs.oneoff.backfill_dragon_regwatch            # 最近 10 个池子日
+    python -m jobs.oneoff.backfill_dragon_regwatch --days 30
+    python -m jobs.oneoff.backfill_dragon_regwatch --dry-run  # 只报会改哪些文件
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from engines import dragon, regwatch   # noqa: E402
 

@@ -12,8 +12,8 @@
 
 用法
     cd backend
-    ..\\.venv\\Scripts\\python.exe -m jobs.backfill_etf_shares            # 默认 25 个交易日
-    ..\\.venv\\Scripts\\python.exe -m jobs.backfill_etf_shares --days 60
+    ..\\.venv\\Scripts\\python.exe -m jobs.oneoff.backfill_etf_shares            # 默认 25 个交易日
+    ..\\.venv\\Scripts\\python.exe -m jobs.oneoff.backfill_etf_shares --days 60
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ import json
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from datasource import etfwatch  # noqa: E402
 

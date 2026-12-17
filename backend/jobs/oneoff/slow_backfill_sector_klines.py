@@ -14,8 +14,8 @@
 不重写写盘逻辑——原子写、断层剔除的能力保持一致，绝不污染历史数据。
 
 用法（在 backend/ 目录）：
-  python3 -m jobs.slow_backfill_sector_klines            # 默认最多 12 轮
-  python3 -m jobs.slow_backfill_sector_klines --rounds 20 --gap 4 --max-wait 1800
+  python3 -m jobs.oneoff.slow_backfill_sector_klines            # 默认最多 12 轮
+  python3 -m jobs.oneoff.slow_backfill_sector_klines --rounds 20 --gap 4 --max-wait 1800
 手动解禁：把 data/cache/sectorflow_break.json 的 until 改成 0，或删掉该文件。
 """
 from __future__ import annotations
@@ -26,7 +26,7 @@ import sys
 import time
 from datetime import datetime
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, HERE)
 
 from data_paths import DATA_DIR                              # noqa: E402

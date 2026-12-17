@@ -122,14 +122,53 @@ def put(key: str, value: Any, disk: str | None = None) -> None:
         _disk_put(key, disk, value)
 
 
+# ---- 请求合并（singleflight）----
+# 同一键并发未命中时只放一个请求打上游，其余等待复用结果。
+# 场景：盘中多个浏览器标签页同时刷新同一只票，没有合并时 N 个标签页 =
+# N 次外呼直打腾讯/东财，正是历史上把 IP 打到 501 熔断的路径。
+_FLIGHT: dict[str, threading.Event] = {}
+_FLIGHT_LOCK = threading.Lock()
+
+
 def cached(key: str, ttl: float, fn: Callable[[], Any], *,
-           disk: str | None = None, disk_ttl: float | None = None) -> Any:
+           disk: str | None = None, disk_ttl: float | None = None,
+           coalesce: bool = True) -> Any:
+    """带缓存取值。coalesce=True 时同键并发只打一次上游（见上）。
+
+    注意：fn 抛异常不会被缓存；等待方在 leader 失败后会自己再打一次
+    （错误场景下的少量重复外呼可以接受，成功路径必须合并）。
+    """
     ok, v = get(key, ttl, disk, disk_ttl)
     if ok:
         return v
-    v = fn()
-    put(key, v, disk)
-    return v
+    if not coalesce:
+        v = fn()
+        put(key, v, disk)
+        return v
+    with _FLIGHT_LOCK:
+        ev = _FLIGHT.get(key)
+        leader = ev is None
+        if leader:
+            ev = threading.Event()
+            _FLIGHT[key] = ev
+    if not leader:
+        # 等 leader 出结果（最多等 ttl+30s，防止 leader 卡死拖住所有等待方）
+        ev.wait(timeout=max(ttl, 0.0) + 30.0)
+        ok, v = get(key, ttl, disk, disk_ttl)
+        if ok:
+            return v
+        # leader 失败/超时：自己直接打（不再进合并队列）
+        v = fn()
+        put(key, v, disk)
+        return v
+    try:
+        v = fn()
+        put(key, v, disk)
+        return v
+    finally:
+        with _FLIGHT_LOCK:
+            _FLIGHT.pop(key, None)
+        ev.set()
 
 
 def drop(prefix: str = "") -> int:

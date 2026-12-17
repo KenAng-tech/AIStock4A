@@ -16,9 +16,6 @@ from api._common import _chart_data, _meta
 router = APIRouter(prefix="/api", tags=["dragon"])
 
 
-_INTRADAY: dict[str, tuple[float, dict]] = {}      # code:days → (抓取时间, 数据)
-
-
 @router.get("/intraday/{code}")
 def intraday_points(code: str, days: int = 1, date: str | None = None):
     """分时（价格 / 均价 / 分钟量）。
@@ -28,23 +25,23 @@ def intraday_points(code: str, days: int = 1, date: str | None = None):
       · 传 date=2026-11-04 —— 指定交易日的历史分时，供日K下方联动子图用
         （近 5 日用 1 分钟粒度，更早退到 5 分钟粒度，历史日结果落盘只算一次）
 
-    当日数据 30 秒缓存（够看，又不至于被东财限流）；收盘后同一份数据整天有效。
+    缓存走 ttlcache（原来是本模块的私有 dict：重启即失、多进程不共享、
+    多标签页并发未命中时各打一次上游）。盘中 30s；非交易时段拉长到 10 分钟
+    并依赖 ttlcache 的请求合并，休市日轮询不再空打东财。
     """
-    import time as _t
+    from datasource import ttlcache
     from datasource.evidence import trend_points, trend_on
+    from scheduler import calendar as cal
     code = code.lower()
-    key = f"{code}:{date}" if date else f"{code}:{days}"
-    now = _t.time()
-    hit = _INTRADAY.get(key)
-    if hit and now - hit[0] < 30:
-        return {"code": 0, "data": hit[1], "meta": _meta()}
+    key = f"intraday:{code}:{date or days}"
+    live = cal.session_state() == "盘中"
     try:
-        d = trend_on(code, date) if date else trend_points(code, days)
+        d = ttlcache.cached(key, 30.0 if live else 600.0,
+                            lambda: trend_on(code, date) if date else trend_points(code, days))
     except Exception as e:
         raise HTTPException(502, f"分时取数失败：{type(e).__name__}: {e}")
     if not d.get("points"):
         raise HTTPException(404, f"无 {code} 的分时数据（可能停牌或代码无效）")
-    _INTRADAY[key] = (now, d)
     return {"code": 0, "data": d, "meta": _meta()}
 
 

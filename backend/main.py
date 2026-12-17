@@ -121,6 +121,16 @@ if (os.getenv("CONFIG_API_ENABLED") or "1").strip().lower() not in ("0", "false"
         print(f"[config] 挂载失败，服务照常运行：{type(_ce).__name__}: {_ce}")
 
 
+# ---------------------------------------------------------------- SSE 实时通道
+# /api/stream：盘中把全市场实时聚合（指数+涨跌家数）推给所有订阅标签页，
+# 上游请求收敛为服务端单生产者。挂载失败只降级为轮询，不影响 Web 服务。
+try:
+    import stream_api
+    stream_api.mount(app)
+except Exception as _se:                       # noqa: BLE001
+    print(f"[stream] 挂载失败，前端自动退回轮询：{type(_se).__name__}: {_se}")
+
+
 # ---------------------------------------------------------------- 阶段1：认证与多用户底座
 # 默认宽松（AUTH_REQUIRED=0）：无 token 落 owner=default，现有前端零改动照常用。
 # 挂载失败只降级认证，不影响 Web 服务；AUTH_ENABLED=0 可完全关闭（影子差分用）。

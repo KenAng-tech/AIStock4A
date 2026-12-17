@@ -568,9 +568,13 @@ FIXED_JOBS: tuple[dict, ...] = (
     {"id": "dragon_open", "job_type": "dragon", "cron": "35 9 * * 1-5",
      "params": {"mode": "intraday", "slot": "open"},
      "note": "擒龙盘中 09:35：腾讯快照查潜龙开盘晋级/破板（零东财请求）"},
-    {"id": "dragon_mid", "job_type": "dragon", "cron": "0 10 * * 1-5",
+    # mid 从「仅 10:00」加密为 10:00~14:30 每半小时：原来 10:00→14:45 之间
+    # 4 个多小时空窗，午盘前后的晋级/炸板看不到。腾讯批量快照一次 60 只、
+    # 潜龙池通常十几只 = 单请求，加密频率成本≈0。同一 slot 重复执行覆盖写，
+    # intraday-{date}.json 的 slots.mid 始终保留最近一次验证结果。
+    {"id": "dragon_mid", "job_type": "dragon", "cron": "*/30 10-14 * * 1-5",
      "params": {"mode": "intraday", "slot": "mid"},
-     "note": "擒龙盘中 10:00：腾讯快照查潜龙晋级/破板（零东财请求）"},
+     "note": "擒龙盘中 10:00~14:30 每半小时：腾讯快照查潜龙晋级/破板（零东财请求）"},
     {"id": "dragon_close", "job_type": "dragon", "cron": "45 14 * * 1-5",
      "params": {"mode": "intraday", "slot": "close"},
      "note": "擒龙盘中 14:45：腾讯快照查潜龙尾盘晋级/破板（零东财请求）"},

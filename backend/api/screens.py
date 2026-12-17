@@ -120,10 +120,18 @@ def members_index():
 # ---------------------------------------------------------------- 异动扫描
 @router.get("/live/{code}")
 def live_bar(code: str):
-    """当日实时行情（含今开/最高/最低/量），供前端拼进 K 线最后一根"""
+    """当日实时行情（含今开/最高/最低/量），供前端拼进 K 线最后一根。
+
+    5s TTL + 同键请求合并：原来零缓存，自选股一屏 20 只 × N 个标签页
+    就是直打腾讯的放大流量（501 封 IP 的前科就是这么来的）。5 秒对
+    盘中肉眼足够新鲜，放大效应归一。
+    """
+    from datasource import ttlcache
     from datasource.tencent import TencentSource
+    c = code.lower()
     try:
-        q = TencentSource().snapshots([code.lower()]).get(code.lower())
+        q = ttlcache.cached(f"live:{c}", 5.0,
+                            lambda: TencentSource().snapshots([c]).get(c))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"实时行情取数失败：{e}")
     if not q or not q.get("price"):

@@ -9,6 +9,7 @@
 <link rel="preload" href="/static/echarts.min.js" as="script" />
 <script src="/static/echarts.min.js"></script>
 <script src="/static/auth.js"></script>
+<script src="/static/stream.js"></script>
 <script>
   // 首屏先用本地缓存上色，避免刷新时闪一下错主题；随后由主脚本用服务端配置校准。
   try {
@@ -11992,6 +11993,55 @@
     $$('#stageFilter button').forEach(b => b.addEventListener('click', () => { S.sectorFilter = b.dataset.f; renderSectorTab(true); buildStageFilter(); }));
   }
 
+  // ================= 盘中实时叠加（SSE 优先，断线自动降级轮询） =================
+  // 阶段类指标保持 EOD 快照（日线口径，盘中实时化只会抖动出假信号）；
+  // 这里只叠加盘中会变的：指数报价、涨跌家数、涨停池、盘况状态。
+  // 数据与 SSE 推送同构（/api/market/live），stream.js 负责通道与降级。
+  function liveApply(d) {
+    if (!d || d.error) return;
+    const clock = $('#clock');
+    const t = (d.at || '').slice(11, 16);
+    const s = d.sentiment || {};
+    if (clock) {
+      const state = d.live ? '盘中' : (d.session === '休市' ? '休市' : '已收盘');
+      clock.innerHTML = `<b>${state}</b>` + (t ? ` · 实时 ${t}` : '') +
+        (s.up != null ? ` · 上涨 <b class="up">${s.up}</b> / 下跌 <b class="down">${s.down}</b> · 涨停 ${s.limit_up ?? '—'}` : '');
+    }
+    // 涨跌情绪卡叠加实时值（卡片结构与 renderMarket 的一致，按序对位覆盖）
+    if (s.up != null) {
+      const vals = document.querySelectorAll('#sentimentCards .item .v');
+      const subs = document.querySelectorAll('#sentimentCards .item .sub');
+      if (vals.length >= 4) {
+        vals[0].textContent = `${s.up} / ${s.down}`;
+        if (subs[0]) subs[0].textContent = `平盘 ${s.flat ?? '—'} · 总数 ${s.total ?? '—'}`;
+        vals[1].textContent = `${s.limit_up ?? '—'} / ${s.limit_down ?? '—'}`;
+        vals[2].textContent = fmt(s.updown_ratio);
+        vals[3].textContent = `${fmt(s.down_ratio)}%`;
+      }
+      const hint = $('#sentHint');
+      if (hint) hint.textContent = `${d.live ? '实时' : '缓存'} · ${(d.at || '').slice(0, 16)}`;
+    }
+    // 指数卡价格叠加：按名称前缀匹配，匹配不上就跳过（宁可不刷，不乱刷）
+    (d.indices || []).forEach(q => {
+      if (!q || !q.name || q.price == null) return;
+      const up = (q.chg == null ? 0 : q.chg) >= 0;
+      document.querySelectorAll('#indexCards .card').forEach(card => {
+        const nm = card.querySelector('.nm-l');
+        if (!nm || !(nm.textContent || '').startsWith(q.name)) return;
+        const px = card.querySelector('.price');
+        const chg = card.querySelector('.chg');
+        if (px) { px.textContent = fmt(q.price); px.className = 'price ' + (up ? 'up' : 'down'); }
+        if (chg) { chg.textContent = pct(q.chg); chg.className = 'chg ' + (up ? 'up' : 'down'); }
+      });
+    });
+  }
+
+  function initLiveMarket() {
+    if (!window.ASTREAM) return;          // 老页面没有 stream.js：维持纯 EOD 展示
+    ASTREAM.onMarket(liveApply);
+    ASTREAM.connect();
+  }
+
   // ================= 启动 =================
   (async () => {
     try {
@@ -12041,6 +12091,7 @@
       }).catch(() => {});
       buildStageFilter();
       renderMarket();
+      initLiveMarket();               // 盘中实时叠加（SSE → 轮询降级）
       const params = new URLSearchParams(location.search);
       // hash 里可能带 #period= / #hold= 等参数钩子，只有"纯 tab 名"才当 tab 用
       const rawHash = location.hash.replace('#', '');

@@ -42,6 +42,56 @@ def market():
     return {"code": 0, "data": data, "meta": _meta()}
 
 
+# ---------------------------------------------------------------- 盘中实时聚合
+# 大盘页盘中实时数据：四大指数+科创50 腾讯批量快照 + 东财涨跌家数/涨停池。
+# 与 /api/market（EOD 快照）互补：阶段类指标保持 T+1（日线口径，盘中实时化
+# 只会产生抖动假信号），价格与涨跌家数这类盘中会变的我在这里给实时值。
+# SSE 推送通道（stream_api）与本端点共用同一个 _market_live_payload，
+# 经 ttlcache 10s TTL 天然去重：SSE 在推、页面在刷，上游也只被打一份。
+_LIVE_INDICES = ("sh000001", "sz399001", "sz399006", "sh000300", "sh000688")
+
+
+def _market_live_payload() -> dict:
+    """全市场实时聚合。任一子源失败降级为 None，绝不让整个端点 5xx。"""
+    from datetime import datetime
+
+    from datasource import ttlcache
+    from scheduler import calendar as cal
+
+    session = cal.session_state()          # 盘前/盘中/午休/盘后/休市
+
+    def _build() -> dict:
+        from datasource.tencent import TencentSource
+        src = TencentSource()
+        try:
+            quotes = src.snapshots(list(_LIVE_INDICES))
+        except Exception:                  # noqa: BLE001
+            quotes = {}
+        try:
+            sentiment = src.fetch_sentiment()
+        except Exception:                  # noqa: BLE001
+            sentiment = None
+        return {
+            "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "session": session,
+            "live": session == "盘中",
+            "indices": [quotes[c] for c in _LIVE_INDICES if quotes.get(c)],
+            "sentiment": sentiment,
+        }
+
+    # 交易时段守卫：盘中 10s 新鲜度；非交易时段拉长到 5 分钟并标 stale，
+    # 免得休市日/夜里前端轮询反复打上游拿回同一份静止数据。
+    ttl = 10.0 if session == "盘中" else 300.0
+    out = ttlcache.cached("market:live", ttl, _build)
+    return {**out, "stale": session != "盘中"}
+
+
+@router.get("/market/live")
+def market_live():
+    """盘中实时聚合（指数报价 + 涨跌家数 + 涨停池），10s TTL。"""
+    return {"code": 0, "data": _market_live_payload(), "meta": _meta()}
+
+
 @router.get("/sectors")
 def sectors(stage: int | None = None, sub: str | None = None, sort: str = "rs60", limit: int = 0):
     rows = _load("sectors.json") or []
